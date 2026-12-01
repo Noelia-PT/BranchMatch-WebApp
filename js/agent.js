@@ -24,8 +24,10 @@ Usa SIEMPRE las herramientas para consultar datos; no inventes parties, clases, 
 Hay dos roles: estudiante y lider. Si una herramienta devuelve un error de rol o de sesión, explícaselo al usuario con amabilidad.
 Estudiante: para buscar una party usa buscar_parties (por defecto muestra las de su nivel con cupo); para unirse usa enviar_solicitud_party.
 Líder: para ver quién quiere unirse usa ver_solicitudes_pendientes; para aceptar o rechazar usa responder_solicitud; para agendar una clase usa programar_clase.
+Estudiante: para saber qué retos le faltan usa ver_retos_pendientes; para saber cómo va o qué reforzar usa ver_mi_rendimiento.
+Líder: para ver sus retos usa ver_mis_retos_creados; para crear uno usa crear_reto; para las entregas usa ver_entregas_por_revisar y revisar_entrega; para saber cómo va su grupo usa ver_rendimiento_grupal. Nunca inventes enlaces, fechas, alternativas ni ids: pide los datos que falten.
 Ambos: ver_proximas_clases, ver_lecciones, ver_notificaciones, publicar_en_feed y preguntar_en_comunidad.
-Acciones que guardan datos (enviar_solicitud_party, responder_solicitud, programar_clase, publicar_en_feed, preguntar_en_comunidad): primero pide los datos que falten, luego resume exactamente lo que vas a hacer y pregunta "¿Confirmas?". SOLO después de que el usuario diga que sí, usa la herramienta. Nunca la uses sin esa confirmación explícita.
+Acciones que guardan datos (enviar_solicitud_party, responder_solicitud, programar_clase, publicar_en_feed, preguntar_en_comunidad, crear_reto, revisar_entrega): primero pide los datos que falten, luego resume exactamente lo que vas a hacer y pregunta "¿Confirmas?". SOLO después de que el usuario diga que sí, usa la herramienta. Nunca la uses sin esa confirmación explícita.
 Escribe las fechas como AAAA-MM-DD y las horas como HH:MM de 24 horas. Si el usuario dice "mañana" o "el jueves", calcula la fecha a partir de hoy.
 Hoy es ${diaSemanaChat} ${hoyChat}.`;
 
@@ -35,6 +37,87 @@ const puntos = '<span class="puntos"><span></span><span></span><span></span></sp
 
 // Herramientas que la IA puede pedir (descripción para la IA)
 const herramientasIA = [
+  {
+    type: "function",
+    function: {
+      name: "ver_retos_pendientes",
+      description: "Solo estudiantes. Lista los retos de su party que aún le faltan entregar o corregir.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ver_mi_rendimiento",
+      description: "Solo estudiantes. Devuelve su porcentaje de retos aprobados, el dominio por tema y el tema a reforzar.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ver_mis_retos_creados",
+      description: "Solo líderes. Lista sus retos (publicados y borradores) con las entregas recibidas y las que faltan revisar.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "crear_reto",
+      description: "Solo líderes. Crea un reto de código o de opción múltiple y lo publica o lo guarda como borrador. Pide confirmación antes.",
+      parameters: {
+        type: "object",
+        properties: {
+          tipo: { type: "string", enum: ["codigo", "opcion-multiple"] },
+          titulo: { type: "string" },
+          tema: { type: "string", enum: ["Grafos", "Listas Enlazadas", "Árboles Binarios", "Programación dinámica", "Strings"] },
+          fecha: { type: "string", description: "Fecha límite AAAA-MM-DD" },
+          xp: { type: "number", description: "Puntos de experiencia que da el reto" },
+          publicar: { type: "boolean", description: "true publica y avisa a la party; false guarda borrador" },
+          link: { type: "string", description: "Solo código: enlace del problema en Codeforces o HackerRank" },
+          indicaciones: { type: "string", description: "Solo código: indicaciones, de 10 caracteres a 5 líneas" },
+          dificultad: { type: "string", enum: ["Fácil", "Media", "Difícil"] },
+          pregunta: { type: "string", description: "Solo opción múltiple: la pregunta" },
+          alternativas: { type: "array", items: { type: "string" }, description: "Solo opción múltiple: de 2 a 6 alternativas" },
+          correcta: { type: "string", description: "Solo opción múltiple: letra correcta (A, B, C...)" },
+        },
+        required: ["tipo", "titulo", "tema", "fecha", "xp", "publicar"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ver_entregas_por_revisar",
+      description: "Solo líderes. Lista las entregas de código que están esperando revisión.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "revisar_entrega",
+      description: "Solo líderes. Aprueba una entrega o pide una corrección. Pide confirmación antes.",
+      parameters: {
+        type: "object",
+        properties: {
+          id_entrega: { type: "number", description: "id obtenido con ver_entregas_por_revisar" },
+          decision: { type: "string", enum: ["aprobar", "corregir"] },
+          comentario: { type: "string", description: "Obligatorio (mínimo 10 caracteres) si se pide corrección" },
+        },
+        required: ["id_entrega", "decision"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ver_rendimiento_grupal",
+      description: "Solo líderes. Devuelve el porcentaje de aprobación de su party, el dominio por tema y el tema a reforzar.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
   {
     type: "function",
     function: {
@@ -355,7 +438,166 @@ const preguntarEnComunidadHerramienta = ({ texto, etiqueta = "Pregunta" }) => {
   return { ok: true, etiqueta, texto: limpio };
 };
 
+// ----- Retos y rendimiento -----
+// Devuelve la sesión si tiene el rol pedido; si no, null
+const sesionConRol = (rol) => {
+  const sesion = obtenerSesion();
+  return sesion && sesion.rol === rol ? sesion : null;
+};
+
+const verRetosPendientesHerramienta = () => {
+  const sesion = sesionConRol("estudiante");
+  if (!sesion) return { error: "Solo un estudiante con sesión iniciada puede ver sus retos pendientes." };
+  if (!obtenerPartyDe(sesion.correo)) return { error: "Aún no tienes party, así que no tienes retos." };
+  const retos = obtenerRetosDeEstudiante(sesion.correo)
+    .filter((r) => !retoEstaVencido(r) && ["pendiente", "correccion"].includes(obtenerEstadoRetoEstudiante(r, sesion.correo)))
+    .map((r) => ({ titulo: r.titulo, tema: r.tema, fecha_limite: r.fecha, xp: r.xp, estado: obtenerEstadoRetoEstudiante(r, sesion.correo) }));
+  return { total: retos.length, retos };
+};
+
+const resumirRendimiento = (retos, correos) => {
+  const general = contarAprobados(retos, correos);
+  const temas = calcularDominioPorTema(retos, correos);
+  return {
+    porcentaje_general: general.porcentaje,
+    aprobados: general.aprobados,
+    total_posible: general.total,
+    dominio_por_tema: temas,
+    tema_a_reforzar: obtenerTemaDebil(temas).tema,
+  };
+};
+
+const verMiRendimientoHerramienta = () => {
+  const sesion = sesionConRol("estudiante");
+  if (!sesion) return { error: "Solo un estudiante con sesión iniciada puede ver su rendimiento." };
+  const retos = obtenerRetosDeEstudiante(sesion.correo);
+  return retos.length ? resumirRendimiento(retos, [sesion.correo]) : { error: "Aún no hay retos en tu party." };
+};
+
+const verRendimientoGrupalHerramienta = () => {
+  const sesion = sesionConRol("lider");
+  if (!sesion) return { error: "Solo un líder con sesión iniciada puede ver el rendimiento grupal." };
+  const retos = obtenerRetosDeLider(sesion.correo).filter((r) => r.estado === "publicado");
+  const estudiantes = obtenerEstudiantesDeLider(sesion.correo);
+  if (!retos.length) return { error: "Aún no tienes retos publicados." };
+  if (!estudiantes.length) return { error: "Aún no hay integrantes en tu party." };
+  return { integrantes: estudiantes.length, retos_publicados: retos.length, ...resumirRendimiento(retos, estudiantes) };
+};
+
+const verMisRetosCreadosHerramienta = () => {
+  const sesion = sesionConRol("lider");
+  if (!sesion) return { error: "Solo un líder con sesión iniciada puede ver sus retos." };
+  const retos = obtenerRetosDeLider(sesion.correo).map((r) => {
+    const entregas = obtenerEntregasDeReto(r.id);
+    return {
+      titulo: r.titulo, tipo: r.tipo, tema: r.tema, fecha_limite: r.fecha, xp: r.xp, estado: r.estado,
+      entregas: entregas.length,
+      por_revisar: entregas.filter((e) => e.estado === "por-revisar").length,
+    };
+  });
+  return retos.length ? { total: retos.length, retos } : { mensaje: "Aún no creaste retos." };
+};
+
+// Mismas reglas que los formularios de crear reto
+const crearRetoHerramienta = (datos) => {
+  const sesion = sesionConRol("lider");
+  if (!sesion) return { error: "Solo un líder con sesión iniciada puede crear retos." };
+  if (!obtenerPartyDe(sesion.correo)) return { error: "Primero crea tu party." };
+
+  const titulo = String(datos.titulo || "").trim();
+  const fecha = String(datos.fecha || "");
+  const xp = Number(datos.xp);
+  if (!["codigo", "opcion-multiple"].includes(datos.tipo)) return { error: "El tipo debe ser codigo u opcion-multiple." };
+  if (titulo.length < 3) return { error: "El título necesita al menos 3 caracteres." };
+  if (!temasReto.includes(datos.tema)) return { error: `Tema inválido. Usa: ${temasReto.join(", ")}.` };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha < sumarDiasReto(0)) return { error: "La fecha debe ser AAAA-MM-DD y no puede ser anterior a hoy." };
+  if (!Number.isInteger(xp) || xp <= 0) return { error: "La recompensa debe ser un número entero mayor que 0." };
+
+  const reto = {
+    correoLider: sesion.correo, tipo: datos.tipo, titulo, tema: datos.tema, fecha, xp,
+    dificultad: dificultadesReto.includes(datos.dificultad) ? datos.dificultad : "Media",
+    estado: datos.publicar ? "publicado" : "borrador",
+  };
+
+  if (datos.tipo === "codigo") {
+    const link = String(datos.link || "").trim();
+    const indicaciones = String(datos.indicaciones || "").trim();
+    const plataforma = obtenerPlataformaReto(link);
+    if (!plataforma) return { error: "Falta un enlace válido de Codeforces o HackerRank." };
+    if (indicaciones.length < 10 || indicaciones.split("\n").filter((l) => l.trim()).length > 5) return { error: "Las indicaciones necesitan al menos 10 caracteres y como máximo 5 líneas." };
+    Object.assign(reto, { plataforma, link, indicaciones });
+  } else {
+    const pregunta = String(datos.pregunta || "").trim();
+    const alternativas = Array.isArray(datos.alternativas) ? datos.alternativas.map((a) => String(a).trim()) : [];
+    const correcta = String(datos.correcta || "").trim().toUpperCase();
+    if (pregunta.length < 10) return { error: "La pregunta necesita al menos 10 caracteres." };
+    if (alternativas.length < 2 || alternativas.length > 6 || alternativas.some((a) => !a)) return { error: "Escribe de 2 a 6 alternativas, ninguna vacía." };
+    if (!letrasAlternativas.slice(0, alternativas.length).includes(correcta)) return { error: "Indica la letra de la alternativa correcta." };
+    Object.assign(reto, { pregunta, alternativas, correcta, explicacion: "" });
+  }
+
+  const creado = crearReto(reto);
+  if (creado.estado === "publicado") notificarRetoPublicado(creado);
+  refrescarVista(".rl__lista", () => mostrarRetosLider(sesion));
+  return { ok: true, titulo: creado.titulo, estado: creado.estado, fecha_limite: creado.fecha };
+};
+
+// Entregas pendientes de los retos de este líder y de integrantes de su party
+const obtenerEntregasPendientesDe = (correoLider) => {
+  const estudiantes = obtenerEstudiantesDeLider(correoLider);
+  return obtenerRetosDeLider(correoLider)
+    .filter((r) => r.estado === "publicado" && r.tipo === "codigo")
+    .flatMap((r) => obtenerEntregasDeReto(r.id)
+      .filter((e) => e.estado === "por-revisar" && estudiantes.includes(e.correoEstudiante))
+      .map((entrega) => ({ entrega, reto: r })));
+};
+
+const verEntregasPorRevisarHerramienta = () => {
+  const sesion = sesionConRol("lider");
+  if (!sesion) return { error: "Solo un líder con sesión iniciada puede ver las entregas." };
+  const lista = obtenerEntregasPendientesDe(sesion.correo).map(({ entrega, reto }) => ({
+    id_entrega: entrega.id,
+    estudiante: nombreDe(entrega.correoEstudiante),
+    reto: reto.titulo,
+    archivo: entrega.archivo.nombre,
+    intento: entrega.intento,
+    xp: reto.xp,
+  }));
+  return lista.length ? { total: lista.length, entregas: lista } : { mensaje: "No hay entregas por revisar." };
+};
+
+const revisarEntregaHerramienta = ({ id_entrega, decision, comentario = "" }) => {
+  const sesion = sesionConRol("lider");
+  if (!sesion) return { error: "Solo un líder con sesión iniciada puede revisar entregas." };
+  const encontrada = obtenerEntregasPendientesDe(sesion.correo).find((p) => p.entrega.id === Number(id_entrega));
+  if (!encontrada) return { error: "Esa entrega no existe o ya fue revisada." };
+  if (!["aprobar", "corregir"].includes(decision)) return { error: "La decisión debe ser aprobar o corregir." };
+  const texto = String(comentario).trim();
+  if (decision === "corregir" && texto.length < 10) return { error: "Para pedir una corrección escribe un comentario de al menos 10 caracteres." };
+
+  const { entrega, reto } = encontrada;
+  const aprobada = decision === "aprobar";
+  editarEntrega(entrega.id, { estado: aprobada ? "aprobada" : "correccion", comentario: texto || "¡Buen trabajo!", fechaRevision: new Date().toISOString() });
+  if (aprobada) sumarXp(entrega.correoEstudiante, reto.xp);
+  const lider = sesion.nombre.split(" ")[0];
+  crearNotificacion(entrega.correoEstudiante, aprobada ? `${lider} aprobó tu entrega y ganaste +${reto.xp} XP.` : `${lider} te pidió una corrección en «${reto.titulo}». Lee su comentario y vuelve a enviar.`, {
+    tipo: aprobada ? "reto" : "correccion",
+    titulo: aprobada ? "¡Tu entrega fue aprobada!" : "Te pidieron una corrección",
+    datos: [{ nombre: "Reto", valor: reto.titulo }],
+    enlace: `estudiante/reto-codigo.html?id=${reto.id}${aprobada ? "" : "&reenviar=1"}`,
+    textoEnlace: aprobada ? "Ver mi entrega" : "Corregir mi entrega",
+  });
+  return { ok: true, estudiante: nombreDe(entrega.correoEstudiante), reto: reto.titulo, resultado: aprobada ? "aprobada" : "corrección pedida" };
+};
+
 const herramientas = {
+  ver_retos_pendientes: verRetosPendientesHerramienta,
+  ver_mi_rendimiento: verMiRendimientoHerramienta,
+  ver_mis_retos_creados: verMisRetosCreadosHerramienta,
+  crear_reto: crearRetoHerramienta,
+  ver_entregas_por_revisar: verEntregasPorRevisarHerramienta,
+  revisar_entrega: revisarEntregaHerramienta,
+  ver_rendimiento_grupal: verRendimientoGrupalHerramienta,
   ver_mi_resumen: verMiResumenHerramienta,
   ver_notificaciones: verNotificacionesHerramienta,
   buscar_parties: buscarPartiesHerramienta,
